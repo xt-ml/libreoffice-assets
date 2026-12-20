@@ -1,0 +1,84 @@
+name: Publish APK assets to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build-and-deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+
+      - name: Test asset generator
+        run: npm test
+
+      - name: Calculate immutable snapshot tag
+        id: snapshot
+        run: echo "tag=$(node scripts/assets-snapshot.mjs tag)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore or create immutable APK snapshot
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SNAPSHOT_TAG: ${{ steps.snapshot.outputs.tag }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/apk-snapshot" dist
+          if gh release view "$SNAPSHOT_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Reusing immutable APK snapshot $SNAPSHOT_TAG"
+            gh release download "$SNAPSHOT_TAG" \
+              --repo "$GITHUB_REPOSITORY" \
+              --pattern alpine-cache.tar.gz \
+              --dir "$RUNNER_TEMP/apk-snapshot"
+            tar -xzf "$RUNNER_TEMP/apk-snapshot/alpine-cache.tar.gz" -C dist
+          else
+            echo "Creating APK snapshot $SNAPSHOT_TAG from the pinned Alpine inputs"
+            BASE_SNAPSHOT_TAG="$(node -p "require('./assets.config.json').baseSnapshotTag || ''")"
+            if [ -n "$BASE_SNAPSHOT_TAG" ]; then
+              gh release download "$BASE_SNAPSHOT_TAG" \
+                --repo "$GITHUB_REPOSITORY" \
+                --pattern alpine-cache.tar.gz \
+                --dir "$RUNNER_TEMP/apk-snapshot"
+              tar -xzf "$RUNNER_TEMP/apk-snapshot/alpine-cache.tar.gz" -C dist
+              npm run snapshot:complete
+            else
+              npm run build
+            fi
+            npm run snapshot:verify
+            tar -czf "$RUNNER_TEMP/apk-snapshot/alpine-cache.tar.gz" -C dist alpine
+            gh release create "$SNAPSHOT_TAG" \
+              "$RUNNER_TEMP/apk-snapshot/alpine-cache.tar.gz" \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "Alpine APK snapshot $SNAPSHOT_TAG" \
+              --notes "Immutable APK and APKINDEX snapshot for assets.config.json."
+          fi
+
+      - name: Verify published snapshot against package locks
+        run: npm run snapshot:verify
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
