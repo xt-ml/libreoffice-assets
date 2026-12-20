@@ -1,0 +1,19 @@
+{
+  "name": "libreoffice-assets",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build-assets.mjs",
+    "build:config": "node scripts/build-config.mjs",
+    "snapshot:tag": "node scripts/assets-snapshot.mjs tag",
+    "snapshot:verify": "node scripts/assets-snapshot.mjs verify",
+    "format": "npx -y prettier -w .",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "devDependencies": {
+    "prettier": "^3.10.3"
+  }
+}
